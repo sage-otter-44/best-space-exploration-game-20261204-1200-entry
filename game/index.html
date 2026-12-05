@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>STARFALL CARTOGRAPHER — a 2D star-charting survey game</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #05070f; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #dfe8ff; }
+  #cv { position: fixed; inset: 0; display: block; cursor: crosshair; }
+  .panel { position: fixed; background: rgba(2, 6, 23, 0.78); border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: 10px; backdrop-filter: blur(2px); }
+  /* Top HUD bar */
+  #hud { top: 10px; left: 10px; right: 10px; display: flex; gap: 18px; align-items: center;
+    padding: 8px 14px; font-size: 14px; flex-wrap: wrap; }
+  #hud .title { font-weight: 700; letter-spacing: 0.12em; color: #facc15; font-size: 15px; }
+  #hud .stat b { color: #7dd3fc; }
+  #hud .stat.low b { color: #f87171; }
+  #hud .spacer { flex: 1; }
+  #mute-btn { background: rgba(56,189,248,0.15); border: 1px solid rgba(56,189,248,0.5); color: #dfe8ff;
+    border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 13px; }
+  /* Discovery log, right side — display only, clicks pass through to the canvas. */
+  #log-panel { top: 64px; right: 10px; width: 330px; max-height: 46vh; overflow-y: auto; padding: 10px 12px; pointer-events: none; }
+  #log-panel h2, #mission-panel h2 { font-size: 12px; letter-spacing: 0.14em; color: #facc15; margin-bottom: 6px; }
+  .log-line { font-size: 13px; line-height: 1.45; margin-bottom: 5px; color: #cbd5e1; }
+  .log-day { color: #7dd3fc; font-weight: 600; }
+  /* Missions, left side — display only, clicks pass through to the canvas. */
+  #mission-panel { top: 64px; left: 10px; width: 300px; padding: 10px 12px; pointer-events: none; }
+  .mission { font-size: 13px; line-height: 1.4; margin-bottom: 6px; color: #cbd5e1; }
+  .mission b { color: #e2e8f0; }
+  .mission span { color: #7dd3fc; }
+  .mission.done { color: #7ee787; }
+  .mission.done b { color: #7ee787; }
+  /* Context hint + message, bottom centre */
+  #context-bar { bottom: 12px; left: 50%; transform: translateX(-50%); padding: 7px 16px; font-size: 13px;
+    color: #cbd5e1; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  #message { bottom: 56px; left: 50%; transform: translateX(-50%); padding: 7px 16px; font-size: 14px;
+    color: #fde68a; transition: opacity 0.3s; pointer-events: none; max-width: 92vw; text-align: center; }
+  /* Trade panel */
+  #trade-panel { bottom: 100px; left: 50%; transform: translateX(-50%); width: 520px; max-width: 94vw;
+    padding: 14px 16px; }
+  #trade-panel h2 { font-size: 16px; color: #7dd3fc; margin-bottom: 4px; }
+  #trade-panel p { font-size: 13px; color: #94a3b8; margin-bottom: 10px; }
+  #trade-panel .row { display: flex; gap: 10px; margin-bottom: 10px; }
+  #trade-panel .row button { flex: 1; }
+  button { background: rgba(56,189,248,0.18); border: 1px solid rgba(56,189,248,0.6); color: #e0f2fe;
+    border-radius: 7px; padding: 8px 12px; cursor: pointer; font-size: 14px; }
+  button:hover:not(:disabled) { background: rgba(56,189,248,0.35); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .upgrade { display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 7px 0; border-top: 1px solid rgba(148,163,184,0.2); font-size: 13px; }
+  .upgrade small { color: #94a3b8; }
+  .upgrade span { color: #7dd3fc; }
+  /* Encounter modal */
+  #encounter-panel { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 480px; max-width: 94vw;
+    padding: 18px; border-color: rgba(240,171,252,0.6); }
+  #encounter-panel h2 { font-size: 17px; color: #f0abfc; margin-bottom: 8px; }
+  #encounter-panel p { font-size: 14px; line-height: 1.5; color: #e2e8f0; margin-bottom: 12px; }
+  #encounter-choices { display: flex; flex-direction: column; gap: 8px; }
+  /* Help overlay */
+  #help-overlay { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 560px; max-width: 94vw;
+    padding: 20px 22px; z-index: 10; }
+  #help-overlay h1 { font-size: 22px; color: #facc15; letter-spacing: 0.1em; margin-bottom: 4px; }
+  #help-overlay h3 { font-size: 13px; color: #7dd3fc; margin-bottom: 12px; font-weight: 500; }
+  #help-overlay p, #help-overlay li { font-size: 14px; line-height: 1.55; color: #cbd5e1; }
+  #help-overlay ul { margin: 8px 0 12px 20px; }
+  #help-overlay kbd { background: rgba(148,163,184,0.25); border: 1px solid rgba(148,163,184,0.5);
+    border-radius: 4px; padding: 1px 6px; font-family: inherit; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="hud" class="panel">
+  <span class="title">✦ STARFALL CARTOGRAPHER</span>
+  <span class="stat">Fuel <b id="hud-fuel">100 / 100</b></span>
+  <span class="stat">Credits <b id="hud-credits">40 cr</b></span>
+  <span class="stat">Ore <b id="hud-ore">0 / 25</b></span>
+  <span class="stat">Hull <b id="hud-hull">100% · shields 50</b></span>
+  <span class="stat"><b id="hud-day">Day 1</b></span>
+  <span class="stat" id="hud-system">Veyla system</span>
+  <span class="stat">Speed <b id="hud-speed">0 u/s</b></span>
+  <span class="spacer"></span>
+  <button id="mute-btn">🔊 Sound on</button>
+</div>
+
+<div id="mission-panel" class="panel">
+  <h2>MISSIONS</h2>
+  <div id="mission-list"></div>
+</div>
+
+<div id="log-panel" class="panel">
+  <h2>DISCOVERY LOG</h2>
+  <div id="log-list"></div>
+</div>
+
+<div id="message" class="panel"></div>
+<div id="context-bar" class="panel"></div>
+
+<div id="trade-panel" class="panel hidden">
+  <h2 id="trade-title">Station</h2>
+  <p>Ore sells at <span id="trade-ore-price"></span> · fuel costs <span id="trade-fuel-price"></span></p>
+  <div class="row">
+    <button id="trade-sell">Sell ore</button>
+    <button id="trade-fuel">Refuel</button>
+    <button id="trade-undock">Undock (F)</button>
+  </div>
+  <div id="upgrade-list"></div>
+</div>
+
+<div id="encounter-panel" class="panel hidden">
+  <h2 id="encounter-title">First contact</h2>
+  <p id="encounter-text"></p>
+  <div id="encounter-choices"></div>
+</div>
+
+<div id="help-overlay" class="panel">
+  <h1>✦ STARFALL CARTOGRAPHER</h1>
+  <h3>Chart 12 star systems. Scan what you find. Bring the ore home.</h3>
+  <p>You are a survey captain with a small ship, a full tank and an empty chart. Fly the
+  galaxy, scan planets and anomalies, mine asteroids, trade ore at stations — and mind
+  your fuel: every jump and every burn spends it.</p>
+  <ul>
+    <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows — thrust (the ship drifts, so plan your stops)</li>
+    <li>Click — select a planet, anomaly, derelict, asteroid, station or star system</li>
+    <li><kbd>E</kbd> — scan the nearest planet, anomaly or derelict in range</li>
+    <li><kbd>M</kbd> — mine the nearest asteroid or planet in range</li>
+    <li><kbd>F</kbd> — dock at a nearby station to trade, refuel and buy upgrades</li>
+    <li><kbd>J</kbd> — jump to the selected star system (costs fuel, advances a day)</li>
+    <li>Mouse wheel — zoom the chart · <kbd>N</kbd> — mute · <kbd>H</kbd> — this help · <kbd>Esc</kbd> — pause</li>
+  </ul>
+  <p>Complete all four missions to finish the survey. Anomalies sometimes answer back —
+  choose your words carefully, Captain.</p>
+  <p style="margin-top:12px;"><button id="start-play">Begin the survey</button>
+  <button id="help-close">Close (H)</button></p>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
